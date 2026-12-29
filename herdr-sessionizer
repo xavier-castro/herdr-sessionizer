@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Switch to a project in Herdr, creating a workspace if needed. No path: pick with fzf."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+HOME = Path.home()
+ROOTS = ('Projects', 'code', 'Work', 'Work/ArtCraft', 'src', 'personal', 'checkouts')
+
+
+def herdr_bin():
+    return os.getenv('HERDR_BIN_PATH') or 'herdr'
+
+
+def plugin_id():
+    return os.getenv('HERDR_PLUGIN_ID') or 'herdr-sessionizer'
+
+
+def config_dir():
+    configured = os.getenv('HERDR_PLUGIN_CONFIG_DIR')
+    if configured:
+        return Path(configured)
+    result = subprocess.run([herdr_bin(), 'plugin', 'config-dir', plugin_id()],
+                            capture_output=True, text=True)
+    if result.returncode == 0 and result.stdout.strip():
+        return Path(result.stdout.strip())
+    return Path(os.getenv('XDG_CONFIG_HOME') or HOME / '.config') / 'herdr-sessionizer'
+
+
+def state_dir():
+    configured = os.getenv('HERDR_PLUGIN_STATE_DIR')
+    if configured:
+        return Path(configured)
+    base = Path(os.getenv('XDG_STATE_HOME') or HOME / '.local' / 'state')
+    return base / 'herdr' / 'plugins' / plugin_id()
+
+
+CONFIG = config_dir()
+STATE = state_dir()
+ORIGINS = STATE / 'origins'
+
+
+def projects():
+    config = CONFIG / 'roots'
+    roots = [HOME / r for r in ROOTS]
+    if config.is_file():
+        roots = [HOME / Path(line).expanduser() for line in map(str.strip, config.read_text().splitlines())
+                 if line and not line.startswith('#')]
+    found = set()
+    for root in roots:
+        try:
+            for p in root.iterdir():
+                if not p.name.startswith('.') and p.name.isprintable() and p.is_dir():
+                    found.add(p.resolve())
+        except (FileNotFoundError, PermissionError, NotADirectoryError):
+            continue
+    return sorted(found, key=lambda p: (p.name.casefold(), str(p)))
+
+
+def display(path):
+    return str(Path('~') / path.relative_to(HOME)) if path.is_relative_to(HOME) else str(path)
+
+
+def origin(workspace_id):
+    try:
+        return (ORIGINS / str(workspace_id)).read_text()
+    except OSError:
+        return None
+
+
+def remember(workspace_id, path):
+    try:
+        ORIGINS.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (ORIGINS / str(workspace_id)).write_text(str(path))
+    except OSError as exc:
+        print(f'Could not remember project: {exc}', file=sys.stderr)
+
+
+def belongs_to(workspace, path):
+    # The shell may have changed directories. Prefer its original project, not the prompt.
+    remembered = origin(workspace['id'])
+    if remembered is not None:
+        return remembered == str(path)
+    return any(Path(cwd).is_relative_to(path) for cwd in workspace['cwds'])
+
+
+def project_name(path, workspaces):
+    base = path.name.strip() or 'root'
+    if base.startswith('-'):
+        base = 'project ' + base
+    qualified = f'{base} · {display(path.parent)}'
+    if any(w['label'] == qualified for w in workspaces.values()):
+        return qualified
+    owners = [w for w in workspaces.values() if w['label'] == base]
+    if owners and not any(belongs_to(w, path) for w in owners):
+        return qualified
+    return base
+
+
+def existing_workspace(path, workspaces):
+    # An origin matches even if the workspace was renamed.
+    exact = [w for w in workspaces.values() if origin(w['id']) == str(path)]
+    if not exact:
+        name = project_name(path, workspaces)
+        exact = [w for w in workspaces.values() if w['label'] == name and belongs_to(w, path)]
+    if not exact:
+        return None
+    return min(exact, key=lambda w: (not w['focused'], w.get('number') or 0))
+
+
+def choices(workspaces):
+    # Both pickers use the same rows. Only the window that asked for them acts on the choice.
+    opened = []
+    opened_by_label = {}
+    for w in workspaces.values():
+        remembered = origin(w['id'])
+        detail = display(Path(remembered)) if remembered else (
+            display(Path(w['cwds'][0])) if w['cwds'] else '')
+        row = dict(label=w['label'], detail=detail, group='Open workspaces',
+                   icon='terminal', workspace=w['id'], current=w['focused'])
+        opened.append((row, w))
+        opened_by_label.setdefault(w['label'], (row, w))
+    folders = []
+    for path in projects():
+        if any(origin(w['id']) == str(path) for w in workspaces.values()):
+            continue
+        name = project_name(path, workspaces)
+        if name in opened_by_label:
+            row, w = opened_by_label[name]
+            if belongs_to(w, path):
+                row['detail'] = display(path)
+                continue
+        folders.append(dict(label=path.name, detail=display(path.parent), group='Projects',
+                            icon='folder', path=str(path), name=name))
+    opened.sort(key=lambda pair: pair[0]['current'])
+    return [row for row, _ in opened] + folders
+
+
+def pick(rows):
+    if not rows:
+        raise ValueError('No workspaces or projects. Pass a directory or configure roots.')
+    lines = []
+    for i, row in enumerate(rows):
+        mark = ('●' if row.get('current') else '↪') if 'workspace' in row else '+'
+        lines.append(f"{i}\t{mark}  {row['label']}    {row['detail']}")
+    result = subprocess.run(['fzf', '--read0', '--delimiter=\t', '--with-nth=2..', '--no-multi',
+                             '--layout=reverse', '--border=rounded', '--prompt=Herdr › ',
+                             '--header=↪ open    + new    ● current    Esc cancel'],
+                            input='\0'.join(lines), text=True, stdout=subprocess.PIPE)
+    if result.returncode in (1, 130):
+        return None
+    if result.returncode:
+        raise RuntimeError(f'fzf exited with status {result.returncode}')
+    return rows[int(result.stdout.split('\t', 1)[0])]
+
+
+def herdr(*args):
+    result = subprocess.run([herdr_bin(), *args], capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or 'Herdr command failed')
+    output = result.stdout.strip()
+    return json.loads(output) if output else {}
+
+
+def inventory():
+    snapshot = herdr('api', 'snapshot')['result']['snapshot']
+    workspaces = {}
+    for w in snapshot.get('workspaces', []):
+        wid = w['workspace_id']
+        workspaces[wid] = dict(id=wid, label=w['label'], focused=bool(w.get('focused')),
+                               number=w.get('number') or 0, cwds=[])
+    for pane in snapshot.get('panes', []):
+        row = workspaces.get(pane.get('workspace_id'))
+        if not row:
+            continue
+        cwd = pane.get('cwd') or pane.get('foreground_cwd')
+        if cwd and cwd not in row['cwds']:
+            row['cwds'].append(cwd)
+    return workspaces
+
+
+def focus(workspace_id):
+    herdr('workspace', 'focus', workspace_id)
+
+
+def switch_to(path):
+    path = path.expanduser().resolve()
+    if not path.is_dir() or not str(path).isprintable():
+        raise ValueError(f'Not a usable directory: {path!r}')
+    workspaces = inventory()
+    existing = existing_workspace(path, workspaces)
+    if existing:
+        if origin(existing['id']) is None:
+            remember(existing['id'], path)
+        if not existing['focused']:
+            focus(existing['id'])
+        return
+    name = project_name(path, workspaces)
+    created = herdr('workspace', 'create', '--cwd', str(path), '--label', name, '--focus')
+    remember(created['result']['workspace']['workspace_id'], path)
+
+
+def open_pane():
+    command = [herdr_bin(), 'plugin', 'pane', 'open', '--plugin', plugin_id(),
+               '--entrypoint', 'picker', '--focus']
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip() or 'Could not open picker pane')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('directory', type=Path, nargs='?', help='project path, or . for the current folder')
+    mode.add_argument('--list', action='store_true', help='print discovered directories without switching')
+    mode.add_argument('--action', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.list:
+        for path in projects():
+            print(path)
+        return
+    if args.action:
+        open_pane()
+        return
+    path = args.directory
+    if not path:
+        row = pick(choices(inventory()))
+        if not row:
+            return
+        if 'workspace' in row:
+            if not row['current']:
+                focus(row['workspace'])
+            return
+        path = Path(row['path'])
+    switch_to(path)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError) as exc:
+        sys.exit(f'herdr-sessionizer: {exc}')
+    except KeyboardInterrupt:
+        pass

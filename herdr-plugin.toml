@@ -1,0 +1,20 @@
+id = "herdr-sessionizer"
+name = "Herdr Sessionizer"
+version = "1.0.0"
+min_herdr_version = "0.7.4"
+description = "Find a project folder or return to an open Herdr workspace."
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "pick"
+title = "Sessionizer: Open project or workspace…"
+contexts = ["global"]
+command = ["python3", "herdr-sessionizer", "--action"]
+
+[[panes]]
+id = "picker"
+title = "Sessionizer"
+placement = "popup"
+width = "100%"
+height = "100%"
+command = ["python3", "herdr-sessionizer"]
