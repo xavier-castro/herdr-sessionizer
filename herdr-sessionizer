@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Switch to a project in Herdr, creating a workspace if needed. No path: pick with fzf."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -38,9 +39,17 @@ def state_dir():
     return base / 'herdr' / 'plugins' / plugin_id()
 
 
+def session_key():
+    socket = os.getenv('HERDR_SOCKET_PATH')
+    if not socket:
+        config_home = Path(os.getenv('XDG_CONFIG_HOME') or HOME / '.config')
+        socket = str(config_home / 'herdr' / 'herdr.sock')
+    return hashlib.sha256(socket.encode()).hexdigest()[:12]
+
+
 CONFIG = config_dir()
 STATE = state_dir()
-ORIGINS = STATE / 'origins'
+ORIGINS = STATE / 'origins' / session_key()
 
 
 def projects():
