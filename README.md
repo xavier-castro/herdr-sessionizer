@@ -13,7 +13,7 @@ The picker opens as a full-size Herdr popup. It targets the Herdr session that l
 
 ## Folders
 
-The default search lists immediate, non-hidden directories under `~/Projects`, `~/code`, `~/Work`, `~/Work/ArtCraft`, `~/src`, `~/personal` and `~/checkouts`. To replace those defaults, create `roots` in the plugin config directory (`herdr plugin config-dir herdr-sessionizer`) with one directory per line. Blank lines and `#` comments are ignored. Paths can be absolute or relative to home. Changes apply the next time you open either picker.
+The default search lists immediate, non-hidden directories under `~/Projects`, `~/code`, `~/Work`, `~/Work/ArtCraft`, `~/src`, `~/personal`, `~/checkouts` and `~/Documents`. To replace those defaults, create `roots` in the plugin config directory (`herdr plugin config-dir herdr-sessionizer`) with one directory per line. Blank lines and `#` comments are ignored. Paths can be absolute or relative to home. Changes apply the next time you open either picker.
 
 ```text
 ~/Projects

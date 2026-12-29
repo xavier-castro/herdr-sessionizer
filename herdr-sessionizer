@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 HOME = Path.home()
-ROOTS = ('Projects', 'code', 'Work', 'Work/ArtCraft', 'src', 'personal', 'checkouts')
+ROOTS = ('Projects', 'code', 'Work', 'Work/ArtCraft', 'src', 'personal', 'checkouts', 'Documents')
 
 
 def herdr_bin():

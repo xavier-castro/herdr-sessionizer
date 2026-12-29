@@ -87,7 +87,9 @@ class HerdrTest(unittest.TestCase):
         (self.home / 'code' / 'alias').symlink_to(self.project)
         (self.home / 'code' / '.hidden').mkdir()
         (self.project / 'node_modules').mkdir()
-        self.assertEqual(self.call('--list').splitlines(), [str(self.project)])
+        doc = self.home / 'Documents' / 'notes'
+        doc.mkdir(parents=True)
+        self.assertEqual(self.call('--list').splitlines(), sorted([str(doc), str(self.project)]))
 
     def test_roots(self):
         custom = self.home / 'custom' / 'alpha'
